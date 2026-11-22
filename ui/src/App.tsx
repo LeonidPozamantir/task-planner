@@ -1,6 +1,24 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 
-const starterTasks = [
+type Category = 'Personal' | 'Work' | 'Wellbeing'
+type TaskFilter = 'All tasks' | 'To do' | 'Completed'
+
+interface Task {
+  id: number
+  title: string
+  category: Category
+  duration: number
+  done: boolean
+  plannedStart?: number
+  plannedEnd?: number
+}
+
+interface ScheduledTask {
+  start: number
+  end: number
+}
+
+const starterTasks: Task[] = [
   { id: 1, title: 'Plan the week ahead', category: 'Personal', duration: 45, done: false },
   { id: 2, title: 'Reply to important emails', category: 'Work', duration: 30, done: false },
   { id: 3, title: 'Take a proper lunch break', category: 'Wellbeing', duration: 60, done: true },
@@ -11,22 +29,22 @@ function currentMinute() {
   return now.getHours() * 60 + now.getMinutes()
 }
 
-function formatTime(minutes) {
+function formatTime(minutes: number): string {
   const normalized = ((minutes % 1440) + 1440) % 1440
   return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`
 }
 
-const filters = ['All tasks', 'To do', 'Completed']
+const filters: TaskFilter[] = ['All tasks', 'To do', 'Completed']
 
 function App() {
   const [tasks, setTasks] = useState(starterTasks)
-  const [filter, setFilter] = useState('All tasks')
+  const [filter, setFilter] = useState<TaskFilter>('All tasks')
   const [title, setTitle] = useState('')
-  const [category, setCategory] = useState('Personal')
-  const [duration, setDuration] = useState(30)
+  const [category, setCategory] = useState<Category>('Personal')
+  const [duration, setDuration] = useState('30')
   const [scheduleStart, setScheduleStart] = useState(currentMinute)
-  const [draggedTaskId, setDraggedTaskId] = useState(null)
-  const dragStartOrder = useRef(null)
+  const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null)
+  const dragStartOrder = useRef<Task[] | null>(null)
   const validDrop = useRef(false)
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
@@ -37,7 +55,7 @@ function App() {
 
   const remaining = tasks.filter((task) => !task.done).length
   let nextStart = scheduleStart
-  const scheduledTasks = new Map()
+  const scheduledTasks = new Map<number, ScheduledTask>()
   tasks.forEach((task) => {
     const start = task.done && task.plannedStart != null ? task.plannedStart : nextStart
     const end = task.done && task.plannedEnd != null ? task.plannedEnd : start + task.duration
@@ -45,7 +63,7 @@ function App() {
     if (!task.done) nextStart = end
   })
 
-  function addTask(event) {
+  function addTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const cleanTitle = title.trim()
     if (!cleanTitle) return
@@ -54,7 +72,7 @@ function App() {
     setTitle('')
   }
 
-  function toggleTask(id) {
+  function toggleTask(id: number) {
     const plannedTime = scheduledTasks.get(id)
     setTasks((current) => current.map((item) => {
       if (item.id !== id) return item
@@ -68,7 +86,7 @@ function App() {
     setScheduleStart(currentMinute())
   }
 
-  function moveTask(draggedId, targetId, insertAfter = false) {
+  function moveTask(draggedId: number | null, targetId: number, insertAfter = false) {
     if (draggedId == null || draggedId === targetId) return
     setTasks((current) => {
       const from = current.findIndex((task) => task.id === draggedId)
@@ -117,7 +135,7 @@ function App() {
               <span className="plus">+</span>
               <input id="task-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Add a task…" required />
               <label className="sr-only" htmlFor="task-category">Category</label>
-              <select id="task-category" value={category} onChange={(event) => setCategory(event.target.value)}>
+              <select id="task-category" value={category} onChange={(event) => setCategory(event.target.value as Category)}>
                 <option>Personal</option><option>Work</option><option>Wellbeing</option>
               </select>
               <label className="sr-only" htmlFor="task-duration">Estimated duration in minutes</label>
@@ -139,20 +157,20 @@ function App() {
                   className={`task-row ${task.done ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''}`}
                   key={task.id}
                   draggable
-                  onDragStart={(event) => {
+                  onDragStart={(event: DragEvent<HTMLLIElement>) => {
                     dragStartOrder.current = tasks
                     validDrop.current = false
                     setDraggedTaskId(task.id)
                     event.dataTransfer.effectAllowed = 'move'
                     event.dataTransfer.setData('text/plain', String(task.id))
                   }}
-                  onDragOver={(event) => {
+                  onDragOver={(event: DragEvent<HTMLLIElement>) => {
                     event.preventDefault()
                     event.dataTransfer.dropEffect = 'move'
                     const bounds = event.currentTarget.getBoundingClientRect()
                     moveTask(draggedTaskId, task.id, event.clientY > bounds.top + bounds.height / 2)
                   }}
-                  onDrop={(event) => {
+                  onDrop={(event: DragEvent<HTMLLIElement>) => {
                     event.preventDefault()
                     validDrop.current = true
                   }}
@@ -165,7 +183,7 @@ function App() {
                 >
                   <button className="check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Complete ${task.title}`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>
                   <span className="task-title">{task.title}</span>
-                  {!task.done && <span className="task-time"><strong>{task.duration} min</strong><span>{formatTime(scheduledTasks.get(task.id).start)} - {formatTime(scheduledTasks.get(task.id).end)}</span></span>}
+                  {!task.done && <span className="task-time"><strong>{task.duration} min</strong><span>{formatTime(scheduledTasks.get(task.id)!.start)} - {formatTime(scheduledTasks.get(task.id)!.end)}</span></span>}
                   <span className={`category category-${task.category.toLowerCase()}`}>{task.category}</span>
                   <span className="row-menu" aria-hidden="true">⠿</span>
                 </li>
