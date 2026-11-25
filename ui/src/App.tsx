@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 
 type TaskFilter = 'All tasks' | 'To do' | 'Completed'
+type AppTab = 'Current plan' | 'About'
 
 interface Task {
   id: number
@@ -37,6 +38,7 @@ const filters: TaskFilter[] = ['All tasks', 'To do', 'Completed']
 function App() {
   const [tasks, setTasks] = useState(starterTasks)
   const [filter, setFilter] = useState<TaskFilter>('All tasks')
+  const [activeTab, setActiveTab] = useState<AppTab>('Current plan')
   const [title, setTitle] = useState('')
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null)
   const [openMenuTaskId, setOpenMenuTaskId] = useState<number | null>(null)
@@ -157,6 +159,13 @@ function App() {
         <div className="content-wrap">
 
           <div className="planner-layout">
+          <nav className="side-panel" aria-label="Main sections">
+            <div className="side-panel-title">Task planner</div>
+            <div className="side-panel-tabs" role="tablist" aria-label="Planner sections">
+              {(['Current plan', 'About'] as AppTab[]).map((tab) => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'selected' : ''} onClick={() => setActiveTab(tab)}>{tab}</button>)}
+            </div>
+          </nav>
+          {activeTab === 'Current plan' ? <div className="plan-workspace">
           <section className="task-panel" aria-label="Your tasks">
             <div className="panel-heading">
               <div><h2>Your tasks</h2><p>{remaining === 1 ? '1 thing' : `${remaining} things`} left to do</p></div>
@@ -232,7 +241,7 @@ function App() {
                 <div className="time-axis" aria-hidden="true">
                   {Array.from({ length: (timelineEnd - timelineStart) / 60 + 1 }, (_, index) => {
                     const minute = timelineStart + index * 60
-                    return <div className="time-tick" key={minute} style={{ top: index * 60 * pixelsPerMinute }}>{formatTime(minute)}</div>
+                    return <div className="time-tick" key={minute} style={{ top: 30 + index * 60 * pixelsPerMinute }}>{formatTime(minute)}</div>
                   })}
                 </div>
                 <div className="schedule-columns">
@@ -271,7 +280,8 @@ function App() {
                 </div>
               </div>
             </section>
-          </div>
+          </div> : <section className="about-panel" role="tabpanel"><h2>About</h2><p>Task planner by Leonid Pozamantir</p></section>}
+        </div>
         </div>
       </section>
       {editingTaskId !== null && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingTaskId(null) }}>
