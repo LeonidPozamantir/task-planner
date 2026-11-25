@@ -147,31 +147,17 @@ function App() {
 
   const selectedIndex = tasks.findIndex((task) => task.id === selectedTaskId)
 
+  const timelineStart = Math.floor(scheduleStart / 60) * 60
+  const timelineEnd = Math.ceil((Math.max(nextStart, scheduleStart + 60) + 60) / 60) * 60
+  const pixelsPerMinute = 1.25
+
   return (
     <main className="page-shell">
-      <aside className="sidebar">
-        <a className="brand" href="#top" aria-label="Daymark home">
-          <span className="brand-mark"><span /></span>
-          <span>daymark</span>
-        </a>
-        <div className="sidebar-section-label">YOUR SPACE</div>
-        <button className="nav-item active" type="button"><span className="nav-icon">▦</span> My tasks</button>
-        <div className="sidebar-note">
-          <div className="note-spark">✳</div>
-          <p>Make room for what matters.</p>
-          <span>One step at a time.</span>
-        </div>
-        <div className="sidebar-footer"><span className="avatar">L</span><span>My planner</span><span className="more">···</span></div>
-      </aside>
-
       <section className="main-content" id="top">
-        <header className="topbar"><span>My tasks</span><span className="today-label">A LITTLE PROGRESS, EVERY DAY</span></header>
         <div className="content-wrap">
-          <div className="date-line">YOUR PERSONAL SPACE <span>·</span> TODAY</div>
-          <h1>A clearer day<br /><em>starts here.</em></h1>
-          <p className="intro">Keep track of the things you want to get done.</p>
 
-          <section className="task-panel" aria-label="Tasks">
+          <div className="planner-layout">
+          <section className="task-panel" aria-label="Your tasks">
             <div className="panel-heading">
               <div><h2>Your tasks</h2><p>{remaining === 1 ? '1 thing' : `${remaining} things`} left to do</p></div>
               <div className="progress-ring" aria-label={`${tasks.length - remaining} of ${tasks.length} completed`}><span>{tasks.length ? Math.round((tasks.length - remaining) / tasks.length * 100) : 0}<small>%</small></span></div>
@@ -239,9 +225,53 @@ function App() {
               ))}
               {visibleTasks.length === 0 && <li className="empty-state">Nothing here yet. Add a task above to get started.</li>}
             </ul>
-            <div className="panel-foot"><span className="foot-dot" /> A small step still moves you forward.</div>
           </section>
-          <footer className="page-footer">MADE FOR YOUR EVERYDAY <span>✳</span></footer>
+            <section className="schedule" aria-label="Daily schedule">
+              <div className="schedule-heading"><h2>Schedule</h2><span>Drag tasks to reorder</span></div>
+              <div className="timeline" style={{ height: (timelineEnd - timelineStart) * pixelsPerMinute }}>
+                <div className="time-axis" aria-hidden="true">
+                  {Array.from({ length: (timelineEnd - timelineStart) / 60 + 1 }, (_, index) => {
+                    const minute = timelineStart + index * 60
+                    return <div className="time-tick" key={minute} style={{ top: index * 60 * pixelsPerMinute }}>{formatTime(minute)}</div>
+                  })}
+                </div>
+                <div className="schedule-columns">
+                  {[false, true].map((completed) => <div className={`schedule-column ${completed ? 'completed-column' : ''}`} key={String(completed)}>
+                    <h3>{completed ? 'Completed' : 'To do'}</h3>
+                    <div className={`schedule-lane ${completed ? 'completed-lane' : ''}`}>
+                  {tasks.filter((task) => task.done === completed).map((task) => {
+                    const slot = scheduledTasks.get(task.id)!
+                    const height = Math.max(task.duration * pixelsPerMinute - 3, 28)
+                    return <article className={`schedule-task ${task.done ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''}`} key={task.id} draggable={!task.done} style={task.done ? undefined : { top: (slot.start - timelineStart) * pixelsPerMinute, height }}
+                      onDragStart={(event: DragEvent<HTMLElement>) => {
+                        if (task.done) { event.preventDefault(); return }
+                        dragStartOrder.current = tasks
+                        validDrop.current = false
+                        setDraggedTaskId(task.id)
+                        event.dataTransfer.effectAllowed = 'move'
+                        event.dataTransfer.setData('text/plain', String(task.id))
+                      }}
+                      onDragOver={(event: DragEvent<HTMLElement>) => {
+                        event.preventDefault()
+                        const bounds = event.currentTarget.getBoundingClientRect()
+                        moveTask(draggedTaskId, task.id, event.clientY > bounds.top + bounds.height / 2)
+                      }}
+                      onDrop={(event: DragEvent<HTMLElement>) => { event.preventDefault(); validDrop.current = true }}
+                      onDragEnd={() => {
+                        if (!validDrop.current && dragStartOrder.current) setTasks(dragStartOrder.current)
+                        dragStartOrder.current = null
+                        validDrop.current = false
+                        setDraggedTaskId(null)
+                      }}>
+                      <strong>{task.title}</strong>{!task.done && <span>{formatTime(slot.start)}–{formatTime(slot.end)} · {task.duration} min</span>}
+                    </article>
+                  })}
+                    </div>
+                  </div>)}
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
       </section>
       {editingTaskId !== null && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingTaskId(null) }}>
