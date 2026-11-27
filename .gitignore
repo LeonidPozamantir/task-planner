@@ -5,6 +5,10 @@
 ui/dist/
 dist/
 build/
+**/target/
+
+# Runtime plan data
+backend/data/
 
 # Local environment and secrets
 .env
@@ -27,3 +31,7 @@ Desktop.ini
 .vscode/
 *.swp
 *.swo
+*.iml
+.classpath
+.project
+.settings/

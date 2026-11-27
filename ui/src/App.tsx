@@ -19,12 +19,6 @@ interface ScheduledTask {
   end: number
 }
 
-const starterTasks: Task[] = [
-  { id: 1, title: 'Plan the week ahead', plannedTime: 45, remainingTime: 45, done: false },
-  { id: 2, title: 'Reply to important emails', plannedTime: 30, remainingTime: 30, done: false },
-  { id: 3, title: 'Take a proper lunch break', plannedTime: 60, remainingTime: 60, done: true },
-]
-
 function currentMinute() {
   const now = new Date()
   return now.getHours() * 60 + now.getMinutes()
@@ -37,8 +31,19 @@ function formatTime(minutes: number): string {
 
 const filters: TaskFilter[] = ['All tasks', 'To do', 'Completed']
 
+async function fetchSavedPlan(): Promise<Task[] | null> {
+  const response = await fetch('/api/plan')
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`Load failed with status ${response.status}`)
+  const plan: unknown = await response.json()
+  if (!plan || typeof plan !== 'object' || !('tasks' in plan) || !Array.isArray(plan.tasks)) {
+    throw new Error('Saved plan has an invalid format')
+  }
+  return plan.tasks as Task[]
+}
+
 function App() {
-  const [tasks, setTasks] = useState(starterTasks)
+  const [tasks, setTasks] = useState<Task[]>([])
   const [filter, setFilter] = useState<TaskFilter>('All tasks')
   const [planView, setPlanView] = useState<PlanView>('List')
   const [activeTab, setActiveTab] = useState<AppTab>('Current plan')
@@ -52,10 +57,32 @@ function App() {
   const [editPlannedTime, setEditPlannedTime] = useState('')
   const [editRemainingTime, setEditRemainingTime] = useState('')
   const [plannedTime, setPlannedTime] = useState('30')
+  const [isSaving, setIsSaving] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+  const [saveStatus, setSaveStatus] = useState('')
   const [scheduleStart, setScheduleStart] = useState(currentMinute)
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null)
   const dragStartOrder = useRef<Task[] | null>(null)
   const validDrop = useRef(false)
+
+  useEffect(() => {
+    let active = true
+    fetchSavedPlan().then((savedTasks) => {
+      if (active && savedTasks) {
+        setTasks(savedTasks)
+        setScheduleStart(currentMinute())
+      }
+    }).catch(() => {
+      // Keep the starter plan available if the backend cannot be reached.
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!saveStatus) return
+    const timeoutId = window.setTimeout(() => setSaveStatus(''), 3000)
+    return () => window.clearTimeout(timeoutId)
+  }, [saveStatus])
 
   useEffect(() => {
     if (planView !== 'List') return
@@ -159,6 +186,44 @@ function App() {
     if (selectedTaskId === deletingTaskId) setSelectedTaskId(null)
     setScheduleStart(currentMinute())
     setDeletingTaskId(null)
+  }
+
+  async function savePlan() {
+    setIsSaving(true)
+    setSaveStatus('Saving…')
+    try {
+      const response = await fetch('/api/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tasks }),
+      })
+      if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
+      setSaveStatus('Plan saved')
+    } catch {
+      setSaveStatus('Could not save plan')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function loadPlan() {
+    setIsLoading(true)
+    setSaveStatus('Loading…')
+    try {
+      const savedTasks = await fetchSavedPlan()
+      if (!savedTasks) {
+        setSaveStatus('No saved plan found')
+        return
+      }
+      setTasks(savedTasks)
+      setScheduleStart(currentMinute())
+      setSelectedTaskId(null)
+      setSaveStatus('Plan loaded')
+    } catch {
+      setSaveStatus('Could not load plan')
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   const timelineStart = Math.floor(scheduleStart / 60) * 60
@@ -305,6 +370,12 @@ function App() {
               </div>
             </section>}
           </section>
+          <div className="plan-actions">
+            <div className="plan-action-buttons">
+              <button className="save-button" type="button" onClick={savePlan} disabled={isSaving || isLoading}>{isSaving ? 'Saving…' : 'Save plan'}</button>
+              <button className="save-button" type="button" onClick={loadPlan} disabled={isSaving || isLoading}>{isLoading ? 'Loading…' : 'Load plan'}</button>
+            </div>
+          </div>
           </div> : <section className="about-panel" role="tabpanel"><h2>About</h2><p>Task planner by Leonid Pozamantir</p></section>}
         </div>
         </div>
@@ -331,6 +402,7 @@ function App() {
           <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setDeletingTaskId(null)}>Cancel</button><button type="button" className="delete-confirm-button" onClick={confirmDeleteTask}>Delete task</button></div>
         </section>
       </div>}
+      {saveStatus && <div className={`save-notification ${saveStatus.startsWith('Could not') ? 'is-error' : ''}`} role={saveStatus.startsWith('Could not') ? 'alert' : 'status'} aria-live={saveStatus.startsWith('Could not') ? 'assertive' : 'polite'}>{saveStatus}</div>}
     </main>
   )
 }
