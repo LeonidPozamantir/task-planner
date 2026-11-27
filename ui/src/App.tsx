@@ -1,12 +1,14 @@
-import { useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 
 type TaskFilter = 'All tasks' | 'To do' | 'Completed'
 type AppTab = 'Current plan' | 'About'
+type PlanView = 'List' | 'Schedule'
 
 interface Task {
   id: number
   title: string
-  duration: number
+  plannedTime: number
+  remainingTime: number
   done: boolean
   plannedStart?: number
   plannedEnd?: number
@@ -18,9 +20,9 @@ interface ScheduledTask {
 }
 
 const starterTasks: Task[] = [
-  { id: 1, title: 'Plan the week ahead', duration: 45, done: false },
-  { id: 2, title: 'Reply to important emails', duration: 30, done: false },
-  { id: 3, title: 'Take a proper lunch break', duration: 60, done: true },
+  { id: 1, title: 'Plan the week ahead', plannedTime: 45, remainingTime: 45, done: false },
+  { id: 2, title: 'Reply to important emails', plannedTime: 30, remainingTime: 30, done: false },
+  { id: 3, title: 'Take a proper lunch break', plannedTime: 60, remainingTime: 60, done: true },
 ]
 
 function currentMinute() {
@@ -38,19 +40,35 @@ const filters: TaskFilter[] = ['All tasks', 'To do', 'Completed']
 function App() {
   const [tasks, setTasks] = useState(starterTasks)
   const [filter, setFilter] = useState<TaskFilter>('All tasks')
+  const [planView, setPlanView] = useState<PlanView>('List')
   const [activeTab, setActiveTab] = useState<AppTab>('Current plan')
   const [title, setTitle] = useState('')
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null)
-  const [openMenuTaskId, setOpenMenuTaskId] = useState<number | null>(null)
+  const [openListMenuTaskId, setOpenListMenuTaskId] = useState<number | null>(null)
+  const [openScheduleMenuTaskId, setOpenScheduleMenuTaskId] = useState<number | null>(null)
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null)
   const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null)
   const [editTitle, setEditTitle] = useState('')
-  const [editDuration, setEditDuration] = useState('')
-  const [duration, setDuration] = useState('30')
+  const [editPlannedTime, setEditPlannedTime] = useState('')
+  const [editRemainingTime, setEditRemainingTime] = useState('')
+  const [plannedTime, setPlannedTime] = useState('30')
   const [scheduleStart, setScheduleStart] = useState(currentMinute)
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null)
   const dragStartOrder = useRef<Task[] | null>(null)
   const validDrop = useRef(false)
+
+  useEffect(() => {
+    if (planView !== 'List') return
+
+    function clearSelectionOutsideTaskList(event: MouseEvent) {
+      if (!(event.target instanceof Element) || !event.target.closest('.task-list')) {
+        setSelectedTaskId(null)
+      }
+    }
+
+    document.addEventListener('click', clearSelectionOutsideTaskList)
+    return () => document.removeEventListener('click', clearSelectionOutsideTaskList)
+  }, [planView])
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     if (filter === 'To do') return !task.done
@@ -59,11 +77,12 @@ function App() {
   }), [tasks, filter])
 
   const remaining = tasks.filter((task) => !task.done).length
+  const displayedTaskCount = planView === 'List' ? visibleTasks.length : tasks.length
   let nextStart = scheduleStart
   const scheduledTasks = new Map<number, ScheduledTask>()
   tasks.forEach((task) => {
     const start = task.done && task.plannedStart != null ? task.plannedStart : nextStart
-    const end = task.done && task.plannedEnd != null ? task.plannedEnd : start + task.duration
+    const end = task.done && task.plannedEnd != null ? task.plannedEnd : start + task.remainingTime
     scheduledTasks.set(task.id, { start, end })
     if (!task.done) nextStart = end
   })
@@ -72,7 +91,8 @@ function App() {
     event.preventDefault()
     const cleanTitle = title.trim()
     if (!cleanTitle) return
-    setTasks((current) => [...current, { id: Date.now(), title: cleanTitle, duration: Number(duration), done: false }])
+    const taskPlannedTime = Number(plannedTime)
+    setTasks((current) => [...current, { id: Date.now(), title: cleanTitle, plannedTime: taskPlannedTime, remainingTime: taskPlannedTime, done: false }])
     setScheduleStart(currentMinute())
     setTitle('')
   }
@@ -105,38 +125,31 @@ function App() {
     })
   }
 
-  function moveSelectedTask(direction: -1 | 1) {
-    if (selectedTaskId == null) return
-    setTasks((current) => {
-      const from = current.findIndex((task) => task.id === selectedTaskId)
-      const to = from + direction
-      if (from < 0 || to < 0 || to >= current.length) return current
-      const next = [...current]
-      ;[next[from], next[to]] = [next[to], next[from]]
-      return next
-    })
-  }
-
   function startEditing(task: Task) {
     setEditTitle(task.title)
-    setEditDuration(String(task.duration))
+    setEditPlannedTime(String(task.plannedTime))
+    setEditRemainingTime(String(task.remainingTime))
     setEditingTaskId(task.id)
-    setOpenMenuTaskId(null)
+    setOpenListMenuTaskId(null)
+    setOpenScheduleMenuTaskId(null)
   }
 
   function saveTaskEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const cleanTitle = editTitle.trim()
-    const cleanDuration = Number(editDuration)
-    if (!cleanTitle || !Number.isFinite(cleanDuration) || cleanDuration < 1 || cleanDuration > 1440) return
+    const cleanPlannedTime = Number(editPlannedTime)
+    const cleanRemainingTime = Number(editRemainingTime)
+    if (!cleanTitle || !Number.isFinite(cleanPlannedTime) || cleanPlannedTime < 1 || cleanPlannedTime > 1440 || !Number.isFinite(cleanRemainingTime) || cleanRemainingTime < 0 || cleanRemainingTime > 1440) return
     setTasks((current) => current.map((task) => task.id === editingTaskId
-      ? { ...task, title: cleanTitle, duration: cleanDuration, plannedStart: undefined, plannedEnd: undefined }
+      ? { ...task, title: cleanTitle, plannedTime: cleanPlannedTime, remainingTime: cleanRemainingTime, plannedStart: undefined, plannedEnd: undefined }
       : task))
+    setScheduleStart(currentMinute())
     setEditingTaskId(null)
   }
 
   function deleteTask(task: Task) {
-    setOpenMenuTaskId(null)
+    setOpenListMenuTaskId(null)
+    setOpenScheduleMenuTaskId(null)
     setDeletingTaskId(task.id)
   }
 
@@ -144,10 +157,9 @@ function App() {
     if (deletingTaskId === null) return
     setTasks((current) => current.filter((item) => item.id !== deletingTaskId))
     if (selectedTaskId === deletingTaskId) setSelectedTaskId(null)
+    setScheduleStart(currentMinute())
     setDeletingTaskId(null)
   }
-
-  const selectedIndex = tasks.findIndex((task) => task.id === selectedTaskId)
 
   const timelineStart = Math.floor(scheduleStart / 60) * 60
   const timelineEnd = Math.ceil((Math.max(nextStart, scheduleStart + 60) + 60) / 60) * 60
@@ -166,6 +178,9 @@ function App() {
             </div>
           </nav>
           {activeTab === 'Current plan' ? <div className="plan-workspace">
+          <div className="view-switch" role="tablist" aria-label="Task view">
+            {(['List', 'Schedule'] as PlanView[]).map((view) => <button key={view} type="button" role="tab" aria-selected={planView === view} className={planView === view ? 'selected' : ''} onClick={() => setPlanView(view)}>{view}</button>)}
+          </div>
           <section className="task-panel" aria-label="Your tasks">
             <div className="panel-heading">
               <div><h2>Your tasks</h2><p>{remaining === 1 ? '1 thing' : `${remaining} things`} left to do</p></div>
@@ -176,20 +191,21 @@ function App() {
               <label className="sr-only" htmlFor="task-title">Task name</label>
               <span className="plus">+</span>
               <input id="task-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Add a task…" required />
-              <label className="sr-only" htmlFor="task-duration">Estimated duration in minutes</label>
-              <input id="task-duration" className="duration-input" type="number" min="1" max="1440" value={duration} onChange={(event) => setDuration(event.target.value)} aria-label="Estimated duration in minutes" required />
+              <label className="sr-only" htmlFor="task-planned-time">Planned time in minutes</label>
+              <input id="task-planned-time" className="duration-input" type="number" min="1" max="1440" value={plannedTime} onChange={(event) => setPlannedTime(event.target.value)} aria-label="Planned time in minutes" required />
               <span className="duration-unit">min</span>
               <button type="submit" className="add-button">Add task <span>↗</span></button>
             </form>
 
             <div className="list-toolbar">
-              <div className="filter-tabs" role="tablist" aria-label="Filter tasks">
+              {planView === 'List' && <div className="filter-tabs" role="tablist" aria-label="Filter tasks">
                 {filters.map((item) => <button key={item} type="button" role="tab" aria-selected={filter === item} className={filter === item ? 'selected' : ''} onClick={() => setFilter(item)}>{item}</button>)}
-              </div>
-              <div className="toolbar-actions"><span className="task-count">{visibleTasks.length} {visibleTasks.length === 1 ? 'TASK' : 'TASKS'}</span><div className="selection-actions" aria-label="Manage selected task"><button type="button" aria-label="Move selected task up" title="Move up" disabled={selectedIndex <= 0} onClick={() => moveSelectedTask(-1)}>↑</button><button type="button" aria-label="Move selected task down" title="Move down" disabled={selectedIndex < 0 || selectedIndex >= tasks.length - 1} onClick={() => moveSelectedTask(1)}>↓</button><button type="button" aria-label="Edit selected task" title="Edit" disabled={selectedIndex < 0} onClick={() => { const task = tasks[selectedIndex]; if (task) startEditing(task) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16z" /></svg></button><button className="delete-icon-button" type="button" aria-label="Delete selected task" title="Delete" disabled={selectedIndex < 0} onClick={() => { const task = tasks[selectedIndex]; if (task) deleteTask(task) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button></div><button className="refresh-button" type="button" onClick={() => setScheduleStart(currentMinute())}>↻ Refresh</button></div>
+              </div>}
+              {planView === 'Schedule' && <div className="schedule-heading"><h2>Schedule</h2><span>Drag tasks to reorder</span></div>}
+              <div className={`toolbar-actions ${planView === 'Schedule' ? 'schedule-toolbar-actions' : ''}`}><span className="task-count">{displayedTaskCount} {displayedTaskCount === 1 ? 'TASK' : 'TASKS'}</span><button className="refresh-button" type="button" onClick={() => setScheduleStart(currentMinute())}>↻ Refresh</button></div>
             </div>
 
-            <ul className="task-list">
+            {planView === 'List' && <ul className="task-list">
               {visibleTasks.map((task) => (
                 <li
                   className={`task-row ${task.done ? 'is-done' : ''} ${selectedTaskId === task.id ? 'is-selected' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''}`}
@@ -225,18 +241,19 @@ function App() {
                 >
                   <button className="check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Complete ${task.title}`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>
                   <button className="task-title" type="button" aria-pressed={selectedTaskId === task.id} onClick={() => setSelectedTaskId(selectedTaskId === task.id ? null : task.id)}>{task.title}</button>
-                  {!task.done && <span className="task-time"><strong>{task.duration} min</strong><span>{formatTime(scheduledTasks.get(task.id)!.start)} - {formatTime(scheduledTasks.get(task.id)!.end)}</span></span>}
-                  <div className="row-menu-wrap">
-                    <button className="row-menu" type="button" aria-label={`More options for ${task.title}`} aria-expanded={openMenuTaskId === task.id} onClick={() => setOpenMenuTaskId(openMenuTaskId === task.id ? null : task.id)}>···</button>
-                    {openMenuTaskId === task.id && <div className="task-menu" role="menu"><button type="button" role="menuitem" onClick={() => startEditing(task)}>Edit</button><button type="button" role="menuitem" className="delete-action" onClick={() => deleteTask(task)}>Delete</button></div>}
+                  {!task.done && <span className="task-time"><strong>{task.remainingTime}/{task.plannedTime} min</strong><span>{formatTime(scheduledTasks.get(task.id)!.start)} - {formatTime(scheduledTasks.get(task.id)!.end)}</span></span>}
+                  <div className="task-actions" aria-label={`Actions for ${task.title}`}>
+                    <button className="task-icon-button" type="button" aria-label={`Edit ${task.title}`} title="Edit" onClick={() => startEditing(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16z" /></svg></button>
+                    <button className="task-icon-button delete-action" type="button" aria-label={`Delete ${task.title}`} title="Delete" onClick={() => deleteTask(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
+                    <div className="row-menu-wrap"><button className="row-menu" type="button" aria-label={`More options for ${task.title}`} aria-expanded={openListMenuTaskId === task.id} onClick={() => setOpenListMenuTaskId(openListMenuTaskId === task.id ? null : task.id)}>···</button>
+                      {openListMenuTaskId === task.id && <div className="task-menu" role="menu"><button type="button" role="menuitem" onClick={() => startEditing(task)}>Edit</button><button type="button" role="menuitem" className="delete-action" onClick={() => deleteTask(task)}>Delete</button></div>}
+                    </div>
                   </div>
                 </li>
               ))}
               {visibleTasks.length === 0 && <li className="empty-state">Nothing here yet. Add a task above to get started.</li>}
-            </ul>
-          </section>
-            <section className="schedule" aria-label="Daily schedule">
-              <div className="schedule-heading"><h2>Schedule</h2><span>Drag tasks to reorder</span></div>
+            </ul>}
+            {planView === 'Schedule' && <section className="schedule" aria-label="Daily schedule">
               <div className="timeline" style={{ height: (timelineEnd - timelineStart) * pixelsPerMinute }}>
                 <div className="time-axis" aria-hidden="true">
                   {Array.from({ length: (timelineEnd - timelineStart) / 60 + 1 }, (_, index) => {
@@ -250,8 +267,8 @@ function App() {
                     <div className={`schedule-lane ${completed ? 'completed-lane' : ''}`}>
                   {tasks.filter((task) => task.done === completed).map((task) => {
                     const slot = scheduledTasks.get(task.id)!
-                    const height = Math.max(task.duration * pixelsPerMinute - 3, 28)
-                    return <article className={`schedule-task ${task.done ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''}`} key={task.id} draggable={!task.done} style={task.done ? undefined : { top: (slot.start - timelineStart) * pixelsPerMinute, height }}
+                    const height = Math.max(task.remainingTime * pixelsPerMinute - 3, 28)
+                    return <article className={`schedule-task ${task.done ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''} ${openScheduleMenuTaskId === task.id ? 'has-open-menu' : ''}`} key={task.id} draggable={!task.done} style={task.done ? undefined : { top: (slot.start - timelineStart) * pixelsPerMinute, height }}
                       onDragStart={(event: DragEvent<HTMLElement>) => {
                         if (task.done) { event.preventDefault(); return }
                         dragStartOrder.current = tasks
@@ -272,14 +289,22 @@ function App() {
                         validDrop.current = false
                         setDraggedTaskId(null)
                       }}>
-                      <strong>{task.title}</strong>{!task.done && <span>{formatTime(slot.start)}–{formatTime(slot.end)} · {task.duration} min</span>}
+                      <button className="check-button schedule-check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Mark ${task.title} as done`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>
+                      <div className="schedule-task-info"><strong>{task.title}</strong></div>{!task.done && <span className="schedule-task-time">{formatTime(slot.start)}–{formatTime(slot.end)} · {task.remainingTime}/{task.plannedTime} min</span>}<div className="task-actions schedule-task-actions" aria-label={`Actions for ${task.title}`}>
+                        <button className="task-icon-button" type="button" aria-label={`Edit ${task.title}`} title="Edit" onClick={() => startEditing(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16z" /></svg></button>
+                        <button className="task-icon-button delete-action" type="button" aria-label={`Delete ${task.title}`} title="Delete" onClick={() => deleteTask(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
+                        <div className="row-menu-wrap"><button className="row-menu" type="button" aria-label={`More options for ${task.title}`} aria-expanded={openScheduleMenuTaskId === task.id} onClick={() => setOpenScheduleMenuTaskId(openScheduleMenuTaskId === task.id ? null : task.id)}>···</button>
+                          {openScheduleMenuTaskId === task.id && <div className="task-menu" role="menu"><button type="button" role="menuitem" onClick={() => startEditing(task)}>Edit</button><button type="button" role="menuitem" className="delete-action" onClick={() => deleteTask(task)}>Delete</button></div>}
+                        </div>
+                      </div>
                     </article>
                   })}
                     </div>
                   </div>)}
                 </div>
               </div>
-            </section>
+            </section>}
+          </section>
           </div> : <section className="about-panel" role="tabpanel"><h2>About</h2><p>Task planner by Leonid Pozamantir</p></section>}
         </div>
         </div>
@@ -290,8 +315,10 @@ function App() {
           <form onSubmit={saveTaskEdit}>
             <label htmlFor="edit-task-title">Name</label>
             <input id="edit-task-title" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required autoFocus />
-            <label htmlFor="edit-task-duration">Duration (minutes)</label>
-            <input id="edit-task-duration" type="number" min="1" max="1440" value={editDuration} onChange={(event) => setEditDuration(event.target.value)} required />
+            <label htmlFor="edit-task-planned-time">Planned time (minutes)</label>
+            <input id="edit-task-planned-time" type="number" min="1" max="1440" value={editPlannedTime} onChange={(event) => setEditPlannedTime(event.target.value)} required />
+            <label htmlFor="edit-task-remaining-time">Remaining time (minutes)</label>
+            <input id="edit-task-remaining-time" type="number" min="0" max="1440" value={editRemainingTime} onChange={(event) => setEditRemainingTime(event.target.value)} required />
             <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setEditingTaskId(null)}>Cancel</button><button type="submit" className="add-button">Save changes</button></div>
           </form>
         </section>
