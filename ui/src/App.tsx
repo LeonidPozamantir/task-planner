@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 
 type TaskFilter = 'All tasks' | 'To do' | 'Completed'
-type AppTab = 'Current plan' | 'About'
+type AppTab = 'Current plan' | 'Templates' | 'About'
 type PlanView = 'List' | 'Schedule'
 
 interface Task {
@@ -19,6 +19,17 @@ interface ScheduledTask {
   end: number
 }
 
+interface TemplateTask {
+  id: number
+  title: string
+  plannedTime: number
+}
+
+interface SavedTemplate {
+  name: string
+  tasks: TemplateTask[]
+}
+
 function currentMinute() {
   const now = new Date()
   return now.getHours() * 60 + now.getMinutes()
@@ -30,6 +41,7 @@ function formatTime(minutes: number): string {
 }
 
 const filters: TaskFilter[] = ['All tasks', 'To do', 'Completed']
+const durationPresets = [15, 30, 45, 60, 90, 120]
 
 async function fetchSavedPlan(): Promise<Task[] | null> {
   const response = await fetch('/api/plan')
@@ -42,34 +54,89 @@ async function fetchSavedPlan(): Promise<Task[] | null> {
   return plan.tasks as Task[]
 }
 
+async function fetchTemplateNames(): Promise<string[]> {
+  const response = await fetch('/api/templates')
+  if (!response.ok) throw new Error(`Load failed with status ${response.status}`)
+  const names: unknown = await response.json()
+  if (!Array.isArray(names) || !names.every((name) => typeof name === 'string')) {
+    throw new Error('Templates have an invalid format')
+  }
+  return names
+}
+
+async function fetchTemplate(name: string): Promise<SavedTemplate> {
+  const response = await fetch(`/api/templates/${encodeURIComponent(name)}`)
+  if (response.status === 404) throw new Error('Template not found')
+  if (!response.ok) throw new Error(`Load failed with status ${response.status}`)
+  const template: unknown = await response.json()
+  if (!template || typeof template !== 'object' || !('tasks' in template) || !Array.isArray(template.tasks)) {
+    throw new Error('Template has an invalid format')
+  }
+  return template as SavedTemplate
+}
+
+function templatePayload(name: string, tasks: Task[]): SavedTemplate {
+  return {
+    name,
+    tasks: tasks.map(({ id, title, plannedTime }) => ({ id, title, plannedTime })),
+  }
+}
+
+function tasksFromTemplate(template: SavedTemplate): Task[] {
+  return template.tasks.map(({ id, title, plannedTime }) => ({
+    id,
+    title,
+    plannedTime,
+    remainingTime: plannedTime,
+    done: false,
+  }))
+}
+
 function App() {
-  const [tasks, setTasks] = useState<Task[]>([])
+  const [planTasks, setPlanTasks] = useState<Task[]>([])
+  const [templateTasks, setTemplateTasks] = useState<Task[]>([])
   const [filter, setFilter] = useState<TaskFilter>('All tasks')
   const [planView, setPlanView] = useState<PlanView>('List')
   const [activeTab, setActiveTab] = useState<AppTab>('Current plan')
   const [title, setTitle] = useState('')
-  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null)
   const [openListMenuTaskId, setOpenListMenuTaskId] = useState<number | null>(null)
   const [openScheduleMenuTaskId, setOpenScheduleMenuTaskId] = useState<number | null>(null)
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null)
+  const [editingTaskIsTemplate, setEditingTaskIsTemplate] = useState(false)
   const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null)
+  const [deletingTaskIsTemplate, setDeletingTaskIsTemplate] = useState(false)
   const [editTitle, setEditTitle] = useState('')
   const [editPlannedTime, setEditPlannedTime] = useState('')
   const [editRemainingTime, setEditRemainingTime] = useState('')
   const [plannedTime, setPlannedTime] = useState('30')
+  const [durationMenuOpen, setDurationMenuOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [saveStatus, setSaveStatus] = useState('')
+  const [templateNames, setTemplateNames] = useState<string[]>([])
+  const [selectedTemplateName, setSelectedTemplateName] = useState('')
+  const [templateNameDialog, setTemplateNameDialog] = useState<'current-plan' | 'new-template' | 'copy-template' | null>(null)
+  const [templateNameInput, setTemplateNameInput] = useState('')
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
+  const [templatePickerSelection, setTemplatePickerSelection] = useState('')
+  const [deletingTemplateName, setDeletingTemplateName] = useState<string | null>(null)
   const [scheduleStart, setScheduleStart] = useState(currentMinute)
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null)
   const dragStartOrder = useRef<Task[] | null>(null)
   const validDrop = useRef(false)
+  const durationControlRef = useRef<HTMLDivElement>(null)
+  const tasks = activeTab === 'Templates' ? templateTasks : planTasks
+
+  function setTasks(nextTasks: Task[] | ((current: Task[]) => Task[])) {
+    const setter = activeTab === 'Templates' ? setTemplateTasks : setPlanTasks
+    setter(nextTasks)
+  }
 
   useEffect(() => {
     let active = true
     fetchSavedPlan().then((savedTasks) => {
       if (active && savedTasks) {
-        setTasks(savedTasks)
+        setPlanTasks(savedTasks)
         setScheduleStart(currentMinute())
       }
     }).catch(() => {
@@ -85,25 +152,36 @@ function App() {
   }, [saveStatus])
 
   useEffect(() => {
-    if (planView !== 'List') return
+    if (!durationMenuOpen) return
 
-    function clearSelectionOutsideTaskList(event: MouseEvent) {
-      if (!(event.target instanceof Element) || !event.target.closest('.task-list')) {
-        setSelectedTaskId(null)
+    function closeDurationMenu(event: MouseEvent) {
+      if (event.target instanceof Node && !durationControlRef.current?.contains(event.target)) {
+        setDurationMenuOpen(false)
       }
     }
+    function closeDurationMenuOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setDurationMenuOpen(false)
+    }
 
-    document.addEventListener('click', clearSelectionOutsideTaskList)
-    return () => document.removeEventListener('click', clearSelectionOutsideTaskList)
-  }, [planView])
+    document.addEventListener('mousedown', closeDurationMenu)
+    document.addEventListener('keydown', closeDurationMenuOnEscape)
+    return () => {
+      document.removeEventListener('mousedown', closeDurationMenu)
+      document.removeEventListener('keydown', closeDurationMenuOnEscape)
+    }
+  }, [durationMenuOpen])
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
+    if (activeTab === 'Templates') return true
     if (filter === 'To do') return !task.done
     if (filter === 'Completed') return task.done
     return true
-  }), [tasks, filter])
+  }), [tasks, filter, activeTab])
 
   const remaining = tasks.filter((task) => !task.done).length
+  const totalPlannedTime = tasks.reduce((total, task) => total + task.plannedTime, 0)
+  const completedPlannedTime = tasks.reduce((total, task) => total + (task.done ? task.plannedTime : 0), 0)
+  const completionPercent = totalPlannedTime ? Math.round(completedPlannedTime / totalPlannedTime * 100) : 0
   const displayedTaskCount = planView === 'List' ? visibleTasks.length : tasks.length
   let nextStart = scheduleStart
   const scheduledTasks = new Map<number, ScheduledTask>()
@@ -157,6 +235,7 @@ function App() {
     setEditPlannedTime(String(task.plannedTime))
     setEditRemainingTime(String(task.remainingTime))
     setEditingTaskId(task.id)
+    setEditingTaskIsTemplate(activeTab === 'Templates')
     setOpenListMenuTaskId(null)
     setOpenScheduleMenuTaskId(null)
   }
@@ -166,9 +245,11 @@ function App() {
     const cleanTitle = editTitle.trim()
     const cleanPlannedTime = Number(editPlannedTime)
     const cleanRemainingTime = Number(editRemainingTime)
-    if (!cleanTitle || !Number.isFinite(cleanPlannedTime) || cleanPlannedTime < 1 || cleanPlannedTime > 1440 || !Number.isFinite(cleanRemainingTime) || cleanRemainingTime < 0 || cleanRemainingTime > 1440) return
-    setTasks((current) => current.map((task) => task.id === editingTaskId
-      ? { ...task, title: cleanTitle, plannedTime: cleanPlannedTime, remainingTime: cleanRemainingTime, plannedStart: undefined, plannedEnd: undefined }
+    const isTemplate = editingTaskIsTemplate
+    if (!cleanTitle || !Number.isFinite(cleanPlannedTime) || cleanPlannedTime < 1 || cleanPlannedTime > 1440 || (!isTemplate && (!Number.isFinite(cleanRemainingTime) || cleanRemainingTime < 0 || cleanRemainingTime > 1440))) return
+    const setter = editingTaskIsTemplate ? setTemplateTasks : setPlanTasks
+    setter((current) => current.map((task) => task.id === editingTaskId
+      ? { ...task, title: cleanTitle, plannedTime: cleanPlannedTime, remainingTime: isTemplate ? cleanPlannedTime : cleanRemainingTime, done: isTemplate ? false : task.done, plannedStart: undefined, plannedEnd: undefined }
       : task))
     setScheduleStart(currentMinute())
     setEditingTaskId(null)
@@ -178,12 +259,13 @@ function App() {
     setOpenListMenuTaskId(null)
     setOpenScheduleMenuTaskId(null)
     setDeletingTaskId(task.id)
+    setDeletingTaskIsTemplate(activeTab === 'Templates')
   }
 
   function confirmDeleteTask() {
     if (deletingTaskId === null) return
-    setTasks((current) => current.filter((item) => item.id !== deletingTaskId))
-    if (selectedTaskId === deletingTaskId) setSelectedTaskId(null)
+    const setter = deletingTaskIsTemplate ? setTemplateTasks : setPlanTasks
+    setter((current) => current.filter((item) => item.id !== deletingTaskId))
     setScheduleStart(currentMinute())
     setDeletingTaskId(null)
   }
@@ -195,7 +277,7 @@ function App() {
       const response = await fetch('/api/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tasks }),
+        body: JSON.stringify({ tasks: planTasks }),
       })
       if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
       setSaveStatus('Plan saved')
@@ -215,9 +297,8 @@ function App() {
         setSaveStatus('No saved plan found')
         return
       }
-      setTasks(savedTasks)
+      setPlanTasks(savedTasks)
       setScheduleStart(currentMinute())
-      setSelectedTaskId(null)
       setSaveStatus('Plan loaded')
     } catch {
       setSaveStatus('Could not load plan')
@@ -226,9 +307,168 @@ function App() {
     }
   }
 
+  async function refreshTemplateNames() {
+    try {
+      setTemplateNames(await fetchTemplateNames())
+    } catch {
+      setSaveStatus('Could not load templates')
+    }
+  }
+
+  async function openTemplatePicker() {
+    setIsLoading(true)
+    setSaveStatus('Loading templates…')
+    try {
+      const names = await fetchTemplateNames()
+      setTemplateNames(names)
+      if (names.length === 0) {
+        setSaveStatus('No templates saved yet')
+        return
+      }
+      setTemplatePickerSelection(names[0])
+      setTemplatePickerOpen(true)
+      setSaveStatus('')
+    } catch {
+      setSaveStatus('Could not load templates')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  async function initializePlanFromTemplate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!templatePickerSelection) return
+    setIsLoading(true)
+    setSaveStatus('Loading template…')
+    try {
+      const template = await fetchTemplate(templatePickerSelection)
+      setPlanTasks(tasksFromTemplate(template))
+      setScheduleStart(currentMinute())
+      setTemplatePickerOpen(false)
+      setSaveStatus(`Plan initialized from “${template.name}”`)
+    } catch {
+      setSaveStatus('Could not load template')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  function openTemplateNameDialog(mode: 'current-plan' | 'new-template' | 'copy-template') {
+    setTemplateNameInput('')
+    setTemplateNameDialog(mode)
+  }
+
+  async function createTemplate(name: string, sourceTasks: Task[]) {
+    const response = await fetch('/api/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(templatePayload(name, sourceTasks)),
+    })
+    if (response.status === 409) throw new Error('Could not save template: a template with this name already exists')
+    if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
+  }
+
+  async function submitTemplateName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const cleanName = templateNameInput.trim()
+    if (!cleanName || !templateNameDialog) return
+    setIsSaving(true)
+    setSaveStatus('Saving template…')
+    try {
+      const isCurrentPlan = templateNameDialog === 'current-plan'
+      await createTemplate(cleanName, isCurrentPlan ? planTasks : templateTasks)
+      setTemplateNames((current) => [...current, cleanName])
+      if (templateNameDialog !== 'current-plan') setSelectedTemplateName(cleanName)
+      setTemplateNameDialog(null)
+      setSaveStatus(`Template “${cleanName}” saved`)
+    } catch (error) {
+      setSaveStatus(error instanceof Error ? error.message : 'Could not save template')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function saveSelectedTemplate() {
+    if (!selectedTemplateName) {
+      openTemplateNameDialog('new-template')
+      return
+    }
+    setIsSaving(true)
+    setSaveStatus('Saving template…')
+    try {
+      const response = await fetch(`/api/templates/${encodeURIComponent(selectedTemplateName)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(templatePayload(selectedTemplateName, templateTasks)),
+      })
+      if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
+      setSaveStatus(`Template “${selectedTemplateName}” saved`)
+    } catch {
+      setSaveStatus('Could not save template')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function selectTemplate(name: string) {
+    if (!name) {
+      setSelectedTemplateName('')
+      setTemplateTasks([])
+      return
+    }
+    setIsLoading(true)
+    setSaveStatus('Loading template…')
+    try {
+      const template = await fetchTemplate(name)
+      setSelectedTemplateName(template.name)
+      setTemplateTasks(tasksFromTemplate(template))
+      setScheduleStart(currentMinute())
+      setSaveStatus(`Template “${template.name}” loaded`)
+    } catch {
+      setSaveStatus('Could not load template')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  async function confirmDeleteTemplate() {
+    if (!deletingTemplateName) return
+    const name = deletingTemplateName
+    setIsSaving(true)
+    setSaveStatus('Deleting template…')
+    try {
+      const response = await fetch(`/api/templates/${encodeURIComponent(name)}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error(`Delete failed with status ${response.status}`)
+      setTemplateNames((current) => current.filter((templateName) => templateName.toLowerCase() !== name.toLowerCase()))
+      setSelectedTemplateName('')
+      setTemplateTasks([])
+      setDeletingTemplateName(null)
+      setSaveStatus(`Template “${name}” deleted`)
+    } catch {
+      setSaveStatus('Could not delete template')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  function startNewTemplate() {
+    setSelectedTemplateName('')
+    setTemplateTasks([])
+    setScheduleStart(currentMinute())
+    setSaveStatus('New template')
+  }
+
+  function changeTab(tab: AppTab) {
+    setActiveTab(tab)
+    if (tab === 'Templates') void refreshTemplateNames()
+  }
+
   const timelineStart = Math.floor(scheduleStart / 60) * 60
   const timelineEnd = Math.ceil((Math.max(nextStart, scheduleStart + 60) + 60) / 60) * 60
   const pixelsPerMinute = 1.25
+  const scheduledHeight = (timelineEnd - timelineStart) * pixelsPerMinute
+  const completedHeight = tasks.filter((task) => task.done).length * 49 + 45
+  const timelineHeight = Math.max(scheduledHeight, completedHeight, 180)
 
   return (
     <main className="page-shell">
@@ -239,31 +479,48 @@ function App() {
           <nav className="side-panel" aria-label="Main sections">
             <div className="side-panel-title">Task planner</div>
             <div className="side-panel-tabs" role="tablist" aria-label="Planner sections">
-              {(['Current plan', 'About'] as AppTab[]).map((tab) => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'selected' : ''} onClick={() => setActiveTab(tab)}>{tab}</button>)}
+              {(['Current plan', 'Templates', 'About'] as AppTab[]).map((tab) => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'selected' : ''} onClick={() => changeTab(tab)}>{tab}</button>)}
             </div>
           </nav>
-          {activeTab === 'Current plan' ? <div className="plan-workspace">
+          {activeTab !== 'About' ? <div className={`plan-workspace ${activeTab === 'Templates' ? 'templates-workspace' : ''}`}>
+          {activeTab === 'Templates' && <div className="template-toolbar">
+            <label className="sr-only" htmlFor="template-select">Select a template</label>
+            <select id="template-select" value={selectedTemplateName} onChange={(event) => void selectTemplate(event.target.value)} disabled={isLoading || isSaving}>
+              <option value="" disabled>{templateNames.length ? 'Choose a template…' : 'No saved templates'}</option>
+              {templateNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <div className="template-action-buttons">
+              <button className="save-button" type="button" onClick={startNewTemplate} disabled={isSaving || isLoading}>New</button>
+              <button className="save-button" type="button" onClick={saveSelectedTemplate} disabled={isSaving || isLoading}>{isSaving ? 'Saving…' : 'Save'}</button>
+              <button className="save-button" type="button" onClick={() => openTemplateNameDialog('copy-template')} disabled={isSaving || isLoading}>Save as</button>
+              <button className="delete-template-button" type="button" onClick={() => selectedTemplateName && setDeletingTemplateName(selectedTemplateName)} disabled={!selectedTemplateName || isSaving || isLoading}>Delete</button>
+            </div>
+          </div>}
           <div className="view-switch" role="tablist" aria-label="Task view">
             {(['List', 'Schedule'] as PlanView[]).map((view) => <button key={view} type="button" role="tab" aria-selected={planView === view} className={planView === view ? 'selected' : ''} onClick={() => setPlanView(view)}>{view}</button>)}
           </div>
           <section className="task-panel" aria-label="Your tasks">
             <div className="panel-heading">
-              <div><h2>Your tasks</h2><p>{remaining === 1 ? '1 thing' : `${remaining} things`} left to do</p></div>
-              <div className="progress-ring" aria-label={`${tasks.length - remaining} of ${tasks.length} completed`}><span>{tasks.length ? Math.round((tasks.length - remaining) / tasks.length * 100) : 0}<small>%</small></span></div>
+              <div><h2>{activeTab === 'Templates' ? (selectedTemplateName || 'New template') : 'Your tasks'}</h2><p>{activeTab === 'Templates' ? 'Set the initial duration for each task' : `${remaining === 1 ? '1 thing' : `${remaining} things`} left to do`}</p></div>
+              {activeTab === 'Current plan' && <div className="progress-ring" style={{ background: `conic-gradient(#78947c ${completionPercent}%, #f4f8f2 0)` }} aria-label={`${completionPercent}% of planned time completed`}><span>{completionPercent}<small>%</small></span></div>}
             </div>
 
             <form className="add-form" onSubmit={addTask}>
               <label className="sr-only" htmlFor="task-title">Task name</label>
               <span className="plus">+</span>
-              <input id="task-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Add a task…" required />
-              <label className="sr-only" htmlFor="task-planned-time">Planned time in minutes</label>
-              <input id="task-planned-time" className="duration-input" type="number" min="1" max="1440" value={plannedTime} onChange={(event) => setPlannedTime(event.target.value)} aria-label="Planned time in minutes" required />
+              <input id="task-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Add a task…" autoComplete="off" required />
+              <div className="duration-control" ref={durationControlRef}>
+                <label className="sr-only" htmlFor="task-planned-time">Planned time in minutes</label>
+                <input id="task-planned-time" className="duration-input" type="number" min="1" max="1440" value={plannedTime} onChange={(event) => setPlannedTime(event.target.value)} aria-label="Planned time in minutes" required />
+                <button className="duration-toggle" type="button" aria-label="Show suggested durations" aria-expanded={durationMenuOpen} onClick={() => setDurationMenuOpen(!durationMenuOpen)}>⌄</button>
+                {durationMenuOpen && <div className="duration-menu" role="listbox" aria-label="Suggested durations">{durationPresets.map((minutes) => <button key={minutes} type="button" role="option" aria-selected={plannedTime === String(minutes)} onClick={() => { setPlannedTime(String(minutes)); setDurationMenuOpen(false) }}>{minutes} min</button>)}</div>}
+              </div>
               <span className="duration-unit">min</span>
               <button type="submit" className="add-button">Add task <span>↗</span></button>
             </form>
 
             <div className="list-toolbar">
-              {planView === 'List' && <div className="filter-tabs" role="tablist" aria-label="Filter tasks">
+              {planView === 'List' && activeTab === 'Current plan' && <div className="filter-tabs" role="tablist" aria-label="Filter tasks">
                 {filters.map((item) => <button key={item} type="button" role="tab" aria-selected={filter === item} className={filter === item ? 'selected' : ''} onClick={() => setFilter(item)}>{item}</button>)}
               </div>}
               {planView === 'Schedule' && <div className="schedule-heading"><h2>Schedule</h2><span>Drag tasks to reorder</span></div>}
@@ -273,7 +530,7 @@ function App() {
             {planView === 'List' && <ul className="task-list">
               {visibleTasks.map((task) => (
                 <li
-                  className={`task-row ${task.done ? 'is-done' : ''} ${selectedTaskId === task.id ? 'is-selected' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''}`}
+                  className={`task-row ${task.done ? 'is-done' : ''} ${draggedTaskId === task.id ? 'is-dragging' : ''}`}
                   key={task.id}
                   draggable
                   onDragStart={(event: DragEvent<HTMLLIElement>) => {
@@ -299,14 +556,10 @@ function App() {
                     validDrop.current = false
                     setDraggedTaskId(null)
                   }}
-                  onClick={(event) => {
-                    if ((event.target as HTMLElement).closest('button')) return
-                    setSelectedTaskId(selectedTaskId === task.id ? null : task.id)
-                  }}
                 >
-                  <button className="check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Complete ${task.title}`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>
-                  <button className="task-title" type="button" aria-pressed={selectedTaskId === task.id} onClick={() => setSelectedTaskId(selectedTaskId === task.id ? null : task.id)}>{task.title}</button>
-                  {!task.done && <span className="task-time"><strong>{task.remainingTime}/{task.plannedTime} min</strong><span>{formatTime(scheduledTasks.get(task.id)!.start)} - {formatTime(scheduledTasks.get(task.id)!.end)}</span></span>}
+                  {activeTab === 'Current plan' && <button className="check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Complete ${task.title}`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>}
+                  <span className="task-title">{task.title}</span>
+                  {!task.done && <span className="task-time"><strong>{activeTab === 'Templates' ? `${task.plannedTime} min` : `${task.remainingTime}/${task.plannedTime} min`}</strong><span>{formatTime(scheduledTasks.get(task.id)!.start)} - {formatTime(scheduledTasks.get(task.id)!.end)}</span></span>}
                   <div className="task-actions" aria-label={`Actions for ${task.title}`}>
                     <button className="task-icon-button" type="button" aria-label={`Edit ${task.title}`} title="Edit" onClick={() => startEditing(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16z" /></svg></button>
                     <button className="task-icon-button delete-action" type="button" aria-label={`Delete ${task.title}`} title="Delete" onClick={() => deleteTask(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
@@ -319,7 +572,7 @@ function App() {
               {visibleTasks.length === 0 && <li className="empty-state">Nothing here yet. Add a task above to get started.</li>}
             </ul>}
             {planView === 'Schedule' && <section className="schedule" aria-label="Daily schedule">
-              <div className="timeline" style={{ height: (timelineEnd - timelineStart) * pixelsPerMinute }}>
+              <div className="timeline" style={{ height: timelineHeight }}>
                 <div className="time-axis" aria-hidden="true">
                   {Array.from({ length: (timelineEnd - timelineStart) / 60 + 1 }, (_, index) => {
                     const minute = timelineStart + index * 60
@@ -327,8 +580,8 @@ function App() {
                   })}
                 </div>
                 <div className="schedule-columns">
-                  {[false, true].map((completed) => <div className={`schedule-column ${completed ? 'completed-column' : ''}`} key={String(completed)}>
-                    <h3>{completed ? 'Completed' : 'To do'}</h3>
+                  {[false, true].filter((completed) => activeTab === 'Current plan' || !completed).map((completed) => <div className={`schedule-column ${completed ? 'completed-column' : ''}`} key={String(completed)}>
+                    <h3>{activeTab === 'Templates' ? 'Tasks' : completed ? 'Completed' : 'To do'}</h3>
                     <div className={`schedule-lane ${completed ? 'completed-lane' : ''}`}>
                   {tasks.filter((task) => task.done === completed).map((task) => {
                     const slot = scheduledTasks.get(task.id)!
@@ -354,8 +607,8 @@ function App() {
                         validDrop.current = false
                         setDraggedTaskId(null)
                       }}>
-                      <button className="check-button schedule-check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Mark ${task.title} as done`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>
-                      <div className="schedule-task-info"><strong>{task.title}</strong></div>{!task.done && <span className="schedule-task-time">{formatTime(slot.start)}–{formatTime(slot.end)} · {task.remainingTime}/{task.plannedTime} min</span>}<div className="task-actions schedule-task-actions" aria-label={`Actions for ${task.title}`}>
+                      {activeTab === 'Current plan' && <button className="check-button schedule-check-button" type="button" aria-label={task.done ? `Mark ${task.title} as not complete` : `Mark ${task.title} as done`} aria-pressed={task.done} onClick={() => toggleTask(task.id)}>{task.done && <span>✓</span>}</button>}
+                      <div className="schedule-task-info"><strong>{task.title}</strong></div>{!task.done && <span className="schedule-task-time">{formatTime(slot.start)}–{formatTime(slot.end)} · {activeTab === 'Templates' ? `${task.plannedTime} min` : `${task.remainingTime}/${task.plannedTime} min`}</span>}<div className="task-actions schedule-task-actions" aria-label={`Actions for ${task.title}`}>
                         <button className="task-icon-button" type="button" aria-label={`Edit ${task.title}`} title="Edit" onClick={() => startEditing(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16z" /></svg></button>
                         <button className="task-icon-button delete-action" type="button" aria-label={`Delete ${task.title}`} title="Delete" onClick={() => deleteTask(task)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
                         <div className="row-menu-wrap"><button className="row-menu" type="button" aria-label={`More options for ${task.title}`} aria-expanded={openScheduleMenuTaskId === task.id} onClick={() => setOpenScheduleMenuTaskId(openScheduleMenuTaskId === task.id ? null : task.id)}>···</button>
@@ -371,10 +624,12 @@ function App() {
             </section>}
           </section>
           <div className="plan-actions">
-            <div className="plan-action-buttons">
+            {activeTab === 'Current plan' && <div className="plan-action-buttons">
               <button className="save-button" type="button" onClick={savePlan} disabled={isSaving || isLoading}>{isSaving ? 'Saving…' : 'Save plan'}</button>
               <button className="save-button" type="button" onClick={loadPlan} disabled={isSaving || isLoading}>{isLoading ? 'Loading…' : 'Load plan'}</button>
-            </div>
+              <button className="save-button" type="button" onClick={() => openTemplateNameDialog('current-plan')} disabled={isSaving || isLoading}>Save as template</button>
+              <button className="save-button" type="button" onClick={() => void openTemplatePicker()} disabled={isSaving || isLoading}>Initialize from template</button>
+            </div>}
           </div>
           </div> : <section className="about-panel" role="tabpanel"><h2>About</h2><p>Task planner by Leonid Pozamantir</p></section>}
         </div>
@@ -388,9 +643,31 @@ function App() {
             <input id="edit-task-title" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required autoFocus />
             <label htmlFor="edit-task-planned-time">Planned time (minutes)</label>
             <input id="edit-task-planned-time" type="number" min="1" max="1440" value={editPlannedTime} onChange={(event) => setEditPlannedTime(event.target.value)} required />
-            <label htmlFor="edit-task-remaining-time">Remaining time (minutes)</label>
-            <input id="edit-task-remaining-time" type="number" min="0" max="1440" value={editRemainingTime} onChange={(event) => setEditRemainingTime(event.target.value)} required />
+            {!editingTaskIsTemplate && <><label htmlFor="edit-task-remaining-time">Remaining time (minutes)</label>
+            <input id="edit-task-remaining-time" type="number" min="0" max="1440" value={editRemainingTime} onChange={(event) => setEditRemainingTime(event.target.value)} required /></>}
             <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setEditingTaskId(null)}>Cancel</button><button type="submit" className="add-button">Save changes</button></div>
+          </form>
+        </section>
+      </div>}
+      {templateNameDialog !== null && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplateNameDialog(null) }}>
+        <section className="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="template-name-heading">
+          <h2 id="template-name-heading">{templateNameDialog === 'current-plan' ? 'Save plan as a template' : templateNameDialog === 'copy-template' ? 'Save template as' : 'Name your template'}</h2>
+          <form onSubmit={submitTemplateName}>
+            <label htmlFor="template-name">Template name</label>
+            <input id="template-name" value={templateNameInput} onChange={(event) => setTemplateNameInput(event.target.value)} maxLength={100} required autoFocus />
+            <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setTemplateNameDialog(null)}>Cancel</button><button type="submit" className="add-button" disabled={isSaving}>{isSaving ? 'Saving…' : 'Save template'}</button></div>
+          </form>
+        </section>
+      </div>}
+      {templatePickerOpen && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplatePickerOpen(false) }}>
+        <section className="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="template-picker-heading">
+          <h2 id="template-picker-heading">Initialize plan from a template</h2>
+          <form onSubmit={initializePlanFromTemplate}>
+            <label htmlFor="template-picker">Choose a template</label>
+            <select id="template-picker" value={templatePickerSelection} onChange={(event) => setTemplatePickerSelection(event.target.value)} required>
+              {templateNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setTemplatePickerOpen(false)}>Cancel</button><button type="submit" className="add-button" disabled={isLoading}>{isLoading ? 'Loading…' : 'Initialize plan'}</button></div>
           </form>
         </section>
       </div>}
@@ -398,8 +675,16 @@ function App() {
         <section className="edit-dialog delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-task-heading" aria-describedby="delete-task-description">
           <div className="delete-icon" aria-hidden="true">!</div>
           <h2 id="delete-task-heading">Delete this task?</h2>
-          <p id="delete-task-description">“{tasks.find((task) => task.id === deletingTaskId)?.title}” will be permanently removed from your list.</p>
+          <p id="delete-task-description">“{(deletingTaskIsTemplate ? templateTasks : planTasks).find((task) => task.id === deletingTaskId)?.title}” will be permanently removed from your list.</p>
           <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setDeletingTaskId(null)}>Cancel</button><button type="button" className="delete-confirm-button" onClick={confirmDeleteTask}>Delete task</button></div>
+        </section>
+      </div>}
+      {deletingTemplateName !== null && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeletingTemplateName(null) }}>
+        <section className="edit-dialog delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-template-heading">
+          <div className="delete-icon" aria-hidden="true">!</div>
+          <h2 id="delete-template-heading">Delete this template?</h2>
+          <p>“{deletingTemplateName}” will be permanently removed.</p>
+          <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setDeletingTemplateName(null)}>Cancel</button><button type="button" className="delete-confirm-button" onClick={() => void confirmDeleteTemplate()} disabled={isSaving}>{isSaving ? 'Deleting…' : 'Delete template'}</button></div>
         </section>
       </div>}
       {saveStatus && <div className={`save-notification ${saveStatus.startsWith('Could not') ? 'is-error' : ''}`} role={saveStatus.startsWith('Could not') ? 'alert' : 'status'} aria-live={saveStatus.startsWith('Could not') ? 'assertive' : 'polite'}>{saveStatus}</div>}

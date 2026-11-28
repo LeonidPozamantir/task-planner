@@ -66,7 +66,6 @@ h1 em { color: #77917a; }
 .task-count { color: #a3aaa3; font-size: 8px; font-weight: 700; letter-spacing: 1px; padding-bottom: 10px; }
 .task-list { list-style: none; margin: 0; padding: 0; }
 .task-row { min-height: 57px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #f0f1ed; cursor: grab; transition: background-color .15s, opacity .15s; }
-.task-row.is-selected { background: #f5f8f3; }
 .task-row:active { cursor: grabbing; }
 .task-row.is-dragging { opacity: .45; background: #f7faf5; }
 .check-button { flex: 0 0 17px; width: 17px; height: 17px; border: 1px solid #cbd7cb; background: #fff; border-radius: 50%; color: white; padding: 0; font-size: 10px; display: grid; place-items: center; }
@@ -107,7 +106,14 @@ h1 em { color: #77917a; }
 .page-footer { margin: 35px 0 30px; text-align: center; color: #a8afa7; font-size: 8px; font-weight: 700; letter-spacing: 1.4px; }
 .page-footer span { color: #829b83; margin-left: 5px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-.add-form .duration-input { width: 48px; flex: 0 0 48px; border: 0; border-left: 1px solid #e8ebe5; padding: 0 0 0 10px; background: transparent; color: #7e8b80; font-size: 10px; outline: 0; }
+.duration-control { position: relative; display: flex; align-items: center; flex: 0 0 78px; height: 32px; overflow: visible; border: 1px solid #e2e8e0; border-radius: 6px; background: #fff; }
+.add-form .duration-input { width: 52px; min-width: 0; flex: 1 1 auto; border: 0; padding: 0 0 0 9px; background: transparent; color: #536157; font-size: 11px; font-variant-numeric: tabular-nums; outline: 0; appearance: textfield; -moz-appearance: textfield; }
+.add-form .duration-input::-webkit-inner-spin-button, .add-form .duration-input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
+.duration-toggle { position: relative; display: grid; flex: 0 0 24px; height: 30px; place-items: center; padding: 0; border: 0; border-left: 1px solid #eef1eb; background: transparent; color: #7e8b80; font-size: 0; }
+.duration-toggle::after { position: relative; top: -2px; width: 0; height: 0; border-top: 5px solid currentColor; border-right: 4px solid transparent; border-left: 4px solid transparent; content: ''; }
+.duration-menu { position: absolute; z-index: 12; top: calc(100% - 5px); right: 0; width: 92px; padding: 4px; border: 1px solid #e2e8e0; border-radius: 7px; background: #fff; box-shadow: 0 8px 20px #243c2d1a; }
+.duration-menu button { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; color: #536157; text-align: left; font-size: 10px; }
+.duration-menu button:hover, .duration-menu button[aria-selected="true"] { background: #f1f5ef; color: #355640; }
 .duration-unit { margin-left: -8px; color: #9aa39b; font-size: 9px; }
 .toolbar-actions { display: flex; align-items: center; gap: 12px; padding-bottom: 9px; }
 .toolbar-actions.schedule-toolbar-actions { margin-left: auto; }
@@ -126,7 +132,7 @@ h1 em { color: #77917a; }
 .list-toolbar .schedule-heading { align-items: center; margin: 0; }
 .schedule-heading h2 { margin: 0; color: #2d4035; font-size: 14px; }
 .schedule-heading span { color: #98a098; font-size: 10px; }
-.timeline { position: relative; display: flex; min-height: 180px; overflow-y: auto; border: 1px solid #e6eae3; border-radius: 9px; background: #fff; }
+.timeline { position: relative; display: flex; min-height: 180px; overflow: visible; border: 1px solid #e6eae3; border-radius: 9px; background: #fff; }
 .time-axis { position: sticky; left: 0; flex: 0 0 68px; z-index: 2; background: #fbfcfa; border-right: 1px solid #e6eae3; }
 .time-tick { position: absolute; right: 10px; transform: translateY(-50%); color: #89958b; font-size: 10px; font-variant-numeric: tabular-nums; }
 .time-tick:first-child { transform: none; }
@@ -152,8 +158,18 @@ h1 em { color: #77917a; }
 .schedule-task-actions .row-menu { width: 22px; height: 27px; }
 .schedule-task.is-done { border-color: #d7ded5; background: #f5f6f3; color: #919b91; }
 .completed-lane .schedule-task { position: relative; top: auto !important; left: auto; right: auto; height: auto !important; min-height: 42px; flex: 0 0 auto; cursor: default; }
-@media (max-width: 480px) { .task-time { min-width: 76px; font-size: 8px; } .task-time strong { font-size: 8px; } .add-form .duration-input { width: 38px; flex-basis: 38px; padding-left: 6px; } .duration-unit { display: none; } .toolbar-actions { gap: 8px; } }
+@media (max-width: 480px) { .task-time { min-width: 76px; font-size: 8px; } .task-time strong { font-size: 8px; } .duration-control { flex-basis: 72px; } .add-form .duration-input { padding-left: 7px; } .duration-toggle { flex-basis: 22px; } .duration-unit { display: none; } .toolbar-actions { gap: 8px; } }
 @media (max-width: 1050px) { .content-wrap { width: calc(100% - 202px); margin: 12px 12px 12px 178px; } .planner-layout { grid-template-columns: 1fr; } .side-panel { width: 150px; } .plan-workspace > .task-panel, .view-switch, .plan-actions { width: min(100%, 1125px); } }
 @media (max-width: 760px) { .planner-layout { grid-template-columns: 1fr; margin-left: 0; } .side-panel { position: static; width: auto; min-height: 0; padding: 13px; border-radius: 13px; box-shadow: 0 14px 40px #243c2d0a; } .side-panel-title { margin-bottom: 10px; } .side-panel-tabs { grid-template-columns: 1fr 1fr; } .plan-workspace > .task-panel, .plan-actions { width: 100%; } }
 @media (max-width: 760px) { .content-wrap { width: calc(100% - 24px); margin: 12px auto; } .task-panel { padding: 17px 13px 18px; } .schedule { padding: 20px 0 0; } .schedule-lane { margin: 0 5px; } .time-axis { flex-basis: 54px; } .schedule-task { gap: 4px; padding: 4px 6px; } .schedule-task-info strong { font-size: 9px; } .schedule-task-time { font-size: 8px; } .schedule-task-actions .task-icon-button { width: 20px; } .schedule-task-actions .row-menu { width: 18px; } }
 @media (max-width: 480px) { .add-form { gap: 6px; } .add-button { padding: 10px 8px; font-size: 9px; } .task-row { gap: 8px; } .filter-tabs { gap: 13px; } }
+.template-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(83.333%, 1125px); }
+.template-toolbar select, .edit-dialog select { min-width: 0; height: 36px; border: 1px solid #dfe5dd; border-radius: 7px; outline-color: #85a88b; padding: 0 10px; background: #fff; color: #536157; font-size: 11px; }
+.template-toolbar select { flex: 1 1 190px; }
+.template-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.delete-template-button { border: 1px solid #eed9d6; border-radius: 6px; background: #fff8f7; color: #a64f48; font-size: 10px; font-weight: 600; padding: 6px 9px; white-space: nowrap; }
+.delete-template-button:disabled { cursor: not-allowed; opacity: .5; }
+.plan-actions { justify-content: center; }
+.plan-action-buttons { flex-wrap: wrap; justify-content: flex-end; }
+.edit-dialog select { width: 100%; }
+@media (max-width: 760px) { .template-toolbar { width: 100%; align-items: stretch; flex-direction: column; } .template-action-buttons { justify-content: flex-start; } .plan-action-buttons { justify-content: flex-start; } }
