@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 
 public record TemplateRequest(
+        String id,
         @NotBlank @Size(max = 100) String name,
         @NotNull List<@NotNull @Valid TemplateTaskRequest> tasks,
         @Min(0) @Max(1439) Integer startTime) {

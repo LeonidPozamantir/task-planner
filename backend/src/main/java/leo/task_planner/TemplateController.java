@@ -1,5 +1,6 @@
 package leo.task_planner;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -20,7 +21,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/templates")
@@ -36,63 +40,67 @@ public class TemplateController {
         this.templatesFile = Path.of(templatesFile);
     }
 
-    @GetMapping
-    public List<String> listTemplates() {
-        return readTemplates().stream().map(TemplateRequest::name).toList();
+    @PostConstruct
+    public void migrateTemplateIdsOnStartup() {
+        readTemplates();
     }
 
-    @GetMapping("/{name}")
-    public TemplateRequest getTemplate(@PathVariable String name) {
-        return findTemplate(name);
+    @GetMapping
+    public List<TemplateSummary> listTemplates() {
+        return readTemplates().stream().map(template -> new TemplateSummary(template.id(), template.name())).toList();
+    }
+
+    @GetMapping("/id/{id}")
+    public TemplateRequest getTemplateById(@PathVariable String id) {
+        return findTemplateById(id);
     }
 
     @PostMapping
-    public synchronized ResponseEntity<Void> createTemplate(@Valid @RequestBody TemplateRequest template) {
+    public synchronized ResponseEntity<TemplateRequest> createTemplate(@Valid @RequestBody TemplateRequest template) {
         String name = cleanName(template.name());
         List<TemplateRequest> templates = readTemplates();
-        if (templates.stream().anyMatch(existing -> sameName(existing.name(), name))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "A template with this name already exists");
-        }
-        templates.add(new TemplateRequest(name, template.tasks(), template.startTime()));
+        ensureNameAvailable(templates, name, null);
+        TemplateRequest saved = new TemplateRequest(UUID.randomUUID().toString(), name, template.tasks(), template.startTime());
+        templates.add(saved);
         writeTemplates(templates);
-        return ResponseEntity.status(HttpStatus.CREATED).build();
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
-    @PutMapping("/{name}")
-    public synchronized void updateTemplate(@PathVariable String name, @Valid @RequestBody TemplateRequest template) {
-        String cleanPathName = cleanName(name);
-        String cleanBodyName = cleanName(template.name());
-        if (!sameName(cleanPathName, cleanBodyName)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Template name must match the URL");
-        }
+    @PutMapping("/id/{id}")
+    public synchronized void updateTemplateById(@PathVariable String id, @Valid @RequestBody TemplateRequest template) {
         List<TemplateRequest> templates = readTemplates();
-        int index = findIndex(templates, cleanPathName);
-        templates.set(index, new TemplateRequest(cleanPathName, template.tasks(), template.startTime()));
+        int index = findIndexById(templates, id);
+        String name = cleanName(template.name());
+        ensureNameAvailable(templates, name, id);
+        templates.set(index, new TemplateRequest(id, name, template.tasks(), template.startTime()));
         writeTemplates(templates);
     }
 
-    @DeleteMapping("/{name}")
-    public synchronized void deleteTemplate(@PathVariable String name) {
-        String cleanName = cleanName(name);
+    @DeleteMapping("/id/{id}")
+    public synchronized void deleteTemplateById(@PathVariable String id) {
         List<TemplateRequest> templates = readTemplates();
-        int index = findIndex(templates, cleanName);
-        templates.remove(index);
+        templates.remove(findIndexById(templates, id));
         writeTemplates(templates);
     }
 
-    private TemplateRequest findTemplate(String name) {
-        String cleanName = cleanName(name);
+    private TemplateRequest findTemplateById(String id) {
         return readTemplates().stream()
-                .filter(template -> sameName(template.name(), cleanName))
+                .filter(template -> template.id().equals(id))
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template not found"));
     }
 
-    private int findIndex(List<TemplateRequest> templates, String name) {
+    private int findIndexById(List<TemplateRequest> templates, String id) {
         for (int index = 0; index < templates.size(); index++) {
-            if (sameName(templates.get(index).name(), name)) return index;
+            if (templates.get(index).id().equals(id)) return index;
         }
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Template not found");
+    }
+
+    private void ensureNameAvailable(List<TemplateRequest> templates, String name, String exceptId) {
+        if (templates.stream().anyMatch(existing -> !existing.id().equals(exceptId) && sameName(existing.name(), name))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A template with this name already exists");
+        }
     }
 
     private String cleanName(String name) {
@@ -112,7 +120,20 @@ public class TemplateController {
         try {
             TemplateStore store = jsonMapper.readValue(templatesFile.toFile(), TemplateStore.class);
             if (store == null || store.templates() == null) return new ArrayList<>();
-            return new ArrayList<>(store.templates());
+            List<TemplateRequest> templates = new ArrayList<>();
+            Set<String> ids = new HashSet<>();
+            boolean migrated = false;
+            for (TemplateRequest template : store.templates()) {
+                String id = template.id();
+                if (id == null || id.isBlank() || !ids.add(id)) {
+                    id = UUID.randomUUID().toString();
+                    ids.add(id);
+                    migrated = true;
+                }
+                templates.add(new TemplateRequest(id, template.name(), template.tasks(), template.startTime()));
+            }
+            if (migrated) writeTemplates(templates);
+            return templates;
         } catch (JacksonException exception) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to load templates", exception);
         }
@@ -126,6 +147,9 @@ public class TemplateController {
         } catch (IOException exception) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to save templates", exception);
         }
+    }
+
+    public record TemplateSummary(String id, String name) {
     }
 
     public record TemplateStore(List<TemplateRequest> templates) {

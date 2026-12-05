@@ -178,3 +178,8 @@ h1 em { color: #77917a; }
 .plan-action-buttons { flex-wrap: wrap; justify-content: flex-end; }
 .edit-dialog select { width: 100%; }
 @media (max-width: 760px) { .template-toolbar { width: 100%; align-items: stretch; flex-direction: column; } .template-action-buttons { justify-content: flex-start; } .plan-action-buttons { justify-content: flex-start; } }
+.collection-task-row { cursor: default; }
+.collection-task-row:active { cursor: default; }
+.collection-task-row .task-title { flex: 1 1 120px; width: auto; max-width: none; }
+.collections-workspace .task-list { padding-top: 4px; }
+.collection-toolbar select { flex-basis: 220px; }
