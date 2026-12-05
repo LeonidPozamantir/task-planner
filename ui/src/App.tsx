@@ -28,6 +28,12 @@ interface TemplateTask {
 interface SavedTemplate {
   name: string
   tasks: TemplateTask[]
+  startTime?: number | null
+}
+
+interface SavedPlan {
+  tasks: Task[]
+  startTime?: number | null
 }
 
 function currentMinute() {
@@ -40,10 +46,19 @@ function formatTime(minutes: number): string {
   return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`
 }
 
+function parseTime(value: string): number {
+  const [hours, minutes] = value.split(':').map(Number)
+  return hours * 60 + minutes
+}
+
+function sameTaskOrder(left: Task[], right: Task[]): boolean {
+  return left.length === right.length && left.every((task, index) => task.id === right[index]?.id)
+}
+
 const filters: TaskFilter[] = ['All tasks', 'To do', 'Completed']
 const durationPresets = [15, 30, 45, 60, 90, 120]
 
-async function fetchSavedPlan(): Promise<Task[] | null> {
+async function fetchSavedPlan(): Promise<SavedPlan | null> {
   const response = await fetch('/api/plan')
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`Load failed with status ${response.status}`)
@@ -51,7 +66,7 @@ async function fetchSavedPlan(): Promise<Task[] | null> {
   if (!plan || typeof plan !== 'object' || !('tasks' in plan) || !Array.isArray(plan.tasks)) {
     throw new Error('Saved plan has an invalid format')
   }
-  return plan.tasks as Task[]
+  return plan as SavedPlan
 }
 
 async function fetchTemplateNames(): Promise<string[]> {
@@ -75,10 +90,11 @@ async function fetchTemplate(name: string): Promise<SavedTemplate> {
   return template as SavedTemplate
 }
 
-function templatePayload(name: string, tasks: Task[]): SavedTemplate {
+function templatePayload(name: string, tasks: Task[], startTime: number | null): SavedTemplate {
   return {
     name,
     tasks: tasks.map(({ id, title, plannedTime }) => ({ id, title, plannedTime })),
+    ...(startTime !== null ? { startTime } : {}),
   }
 }
 
@@ -121,11 +137,16 @@ function App() {
   const [templatePickerSelection, setTemplatePickerSelection] = useState('')
   const [deletingTemplateName, setDeletingTemplateName] = useState<string | null>(null)
   const [scheduleStart, setScheduleStart] = useState(currentMinute)
+  const [planStartTime, setPlanStartTime] = useState<number | null>(null)
+  const [templateStartTime, setTemplateStartTime] = useState<number | null>(null)
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null)
   const dragStartOrder = useRef<Task[] | null>(null)
   const validDrop = useRef(false)
   const durationControlRef = useRef<HTMLDivElement>(null)
   const tasks = activeTab === 'Templates' ? templateTasks : planTasks
+  const selectedStartTime = activeTab === 'Templates' ? templateStartTime : planStartTime
+  const setSelectedStartTime = activeTab === 'Templates' ? setTemplateStartTime : setPlanStartTime
+  const effectiveScheduleStart = selectedStartTime ?? scheduleStart
 
   function setTasks(nextTasks: Task[] | ((current: Task[]) => Task[])) {
     const setter = activeTab === 'Templates' ? setTemplateTasks : setPlanTasks
@@ -134,9 +155,10 @@ function App() {
 
   useEffect(() => {
     let active = true
-    fetchSavedPlan().then((savedTasks) => {
-      if (active && savedTasks) {
-        setPlanTasks(savedTasks)
+    fetchSavedPlan().then((savedPlan) => {
+      if (active && savedPlan) {
+        setPlanTasks(savedPlan.tasks)
+        setPlanStartTime(savedPlan.startTime ?? null)
         setScheduleStart(currentMinute())
       }
     }).catch(() => {
@@ -180,10 +202,10 @@ function App() {
 
   const remaining = tasks.filter((task) => !task.done).length
   const totalPlannedTime = tasks.reduce((total, task) => total + task.plannedTime, 0)
-  const completedPlannedTime = tasks.reduce((total, task) => total + (task.done ? task.plannedTime : 0), 0)
+  const completedPlannedTime = tasks.reduce((total, task) => total + (task.done ? task.plannedTime : Math.max(task.plannedTime - task.remainingTime, 0)), 0)
   const completionPercent = totalPlannedTime ? Math.round(completedPlannedTime / totalPlannedTime * 100) : 0
   const displayedTaskCount = planView === 'List' ? visibleTasks.length : tasks.length
-  let nextStart = scheduleStart
+  let nextStart = effectiveScheduleStart
   const scheduledTasks = new Map<number, ScheduledTask>()
   tasks.forEach((task) => {
     const start = task.done && task.plannedStart != null ? task.plannedStart : nextStart
@@ -226,8 +248,13 @@ function App() {
       const targetIndex = next.findIndex((task) => task.id === targetId)
       if (targetIndex < 0) return current
       next.splice(targetIndex + (insertAfter ? 1 : 0), 0, moved)
+      if (sameTaskOrder(current, next)) return current
       return next
     })
+  }
+
+  function refreshSchedule() {
+    setScheduleStart(currentMinute())
   }
 
   function startEditing(task: Task) {
@@ -244,7 +271,8 @@ function App() {
     event.preventDefault()
     const cleanTitle = editTitle.trim()
     const cleanPlannedTime = Number(editPlannedTime)
-    const cleanRemainingTime = Number(editRemainingTime)
+    const enteredRemainingTime = Number(editRemainingTime)
+    const cleanRemainingTime = Math.min(enteredRemainingTime, cleanPlannedTime)
     const isTemplate = editingTaskIsTemplate
     if (!cleanTitle || !Number.isFinite(cleanPlannedTime) || cleanPlannedTime < 1 || cleanPlannedTime > 1440 || (!isTemplate && (!Number.isFinite(cleanRemainingTime) || cleanRemainingTime < 0 || cleanRemainingTime > 1440))) return
     const setter = editingTaskIsTemplate ? setTemplateTasks : setPlanTasks
@@ -277,7 +305,7 @@ function App() {
       const response = await fetch('/api/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tasks: planTasks }),
+        body: JSON.stringify({ tasks: planTasks, startTime: planStartTime }),
       })
       if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
       setSaveStatus('Plan saved')
@@ -292,12 +320,13 @@ function App() {
     setIsLoading(true)
     setSaveStatus('Loading…')
     try {
-      const savedTasks = await fetchSavedPlan()
-      if (!savedTasks) {
+      const savedPlan = await fetchSavedPlan()
+      if (!savedPlan) {
         setSaveStatus('No saved plan found')
         return
       }
-      setPlanTasks(savedTasks)
+      setPlanTasks(savedPlan.tasks)
+      setPlanStartTime(savedPlan.startTime ?? null)
       setScheduleStart(currentMinute())
       setSaveStatus('Plan loaded')
     } catch {
@@ -343,6 +372,7 @@ function App() {
     try {
       const template = await fetchTemplate(templatePickerSelection)
       setPlanTasks(tasksFromTemplate(template))
+      setPlanStartTime(template.startTime ?? null)
       setScheduleStart(currentMinute())
       setTemplatePickerOpen(false)
       setSaveStatus(`Plan initialized from “${template.name}”`)
@@ -358,11 +388,11 @@ function App() {
     setTemplateNameDialog(mode)
   }
 
-  async function createTemplate(name: string, sourceTasks: Task[]) {
+  async function createTemplate(name: string, sourceTasks: Task[], startTime: number | null) {
     const response = await fetch('/api/templates', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(templatePayload(name, sourceTasks)),
+      body: JSON.stringify(templatePayload(name, sourceTasks, startTime)),
     })
     if (response.status === 409) throw new Error('Could not save template: a template with this name already exists')
     if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
@@ -376,7 +406,7 @@ function App() {
     setSaveStatus('Saving template…')
     try {
       const isCurrentPlan = templateNameDialog === 'current-plan'
-      await createTemplate(cleanName, isCurrentPlan ? planTasks : templateTasks)
+      await createTemplate(cleanName, isCurrentPlan ? planTasks : templateTasks, isCurrentPlan ? planStartTime : templateStartTime)
       setTemplateNames((current) => [...current, cleanName])
       if (templateNameDialog !== 'current-plan') setSelectedTemplateName(cleanName)
       setTemplateNameDialog(null)
@@ -399,7 +429,7 @@ function App() {
       const response = await fetch(`/api/templates/${encodeURIComponent(selectedTemplateName)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(templatePayload(selectedTemplateName, templateTasks)),
+        body: JSON.stringify(templatePayload(selectedTemplateName, templateTasks, templateStartTime)),
       })
       if (!response.ok) throw new Error(`Save failed with status ${response.status}`)
       setSaveStatus(`Template “${selectedTemplateName}” saved`)
@@ -414,6 +444,7 @@ function App() {
     if (!name) {
       setSelectedTemplateName('')
       setTemplateTasks([])
+      setTemplateStartTime(null)
       return
     }
     setIsLoading(true)
@@ -422,6 +453,7 @@ function App() {
       const template = await fetchTemplate(name)
       setSelectedTemplateName(template.name)
       setTemplateTasks(tasksFromTemplate(template))
+      setTemplateStartTime(template.startTime ?? null)
       setScheduleStart(currentMinute())
       setSaveStatus(`Template “${template.name}” loaded`)
     } catch {
@@ -442,6 +474,7 @@ function App() {
       setTemplateNames((current) => current.filter((templateName) => templateName.toLowerCase() !== name.toLowerCase()))
       setSelectedTemplateName('')
       setTemplateTasks([])
+      setTemplateStartTime(null)
       setDeletingTemplateName(null)
       setSaveStatus(`Template “${name}” deleted`)
     } catch {
@@ -454,6 +487,7 @@ function App() {
   function startNewTemplate() {
     setSelectedTemplateName('')
     setTemplateTasks([])
+    setTemplateStartTime(null)
     setScheduleStart(currentMinute())
     setSaveStatus('New template')
   }
@@ -463,8 +497,8 @@ function App() {
     if (tab === 'Templates') void refreshTemplateNames()
   }
 
-  const timelineStart = Math.floor(scheduleStart / 60) * 60
-  const timelineEnd = Math.ceil((Math.max(nextStart, scheduleStart + 60) + 60) / 60) * 60
+  const timelineStart = Math.floor(effectiveScheduleStart / 60) * 60
+  const timelineEnd = Math.ceil((Math.max(nextStart, effectiveScheduleStart + 60) + 60) / 60) * 60
   const pixelsPerMinute = 1.25
   const scheduledHeight = (timelineEnd - timelineStart) * pixelsPerMinute
   const completedHeight = tasks.filter((task) => task.done).length * 49 + 45
@@ -524,7 +558,14 @@ function App() {
                 {filters.map((item) => <button key={item} type="button" role="tab" aria-selected={filter === item} className={filter === item ? 'selected' : ''} onClick={() => setFilter(item)}>{item}</button>)}
               </div>}
               {planView === 'Schedule' && <div className="schedule-heading"><h2>Schedule</h2><span>Drag tasks to reorder</span></div>}
-              <div className={`toolbar-actions ${planView === 'Schedule' ? 'schedule-toolbar-actions' : ''}`}><span className="task-count">{displayedTaskCount} {displayedTaskCount === 1 ? 'TASK' : 'TASKS'}</span><button className="refresh-button" type="button" onClick={() => setScheduleStart(currentMinute())}>↻ Refresh</button></div>
+              <div className={`toolbar-actions ${planView === 'Schedule' ? 'schedule-toolbar-actions' : ''}`}><span className="task-count">{displayedTaskCount} {displayedTaskCount === 1 ? 'TASK' : 'TASKS'}</span><button className="refresh-button" type="button" onClick={refreshSchedule}>↻ Refresh</button></div>
+            </div>
+            <div className="start-time-control">
+              <label className="start-time-toggle">
+                <input type="checkbox" checked={selectedStartTime !== null} onChange={(event) => setSelectedStartTime(event.target.checked ? (selectedStartTime ?? currentMinute()) : null)} />
+                <span>Set start time</span>
+              </label>
+              {selectedStartTime !== null && <label className="start-time-value"><span>Starts at</span><input type="time" aria-label={activeTab === 'Templates' ? 'Template start time' : 'Plan start time'} value={formatTime(selectedStartTime)} onChange={(event) => setSelectedStartTime(event.target.value ? parseTime(event.target.value) : null)} /></label>}
             </div>
 
             {planView === 'List' && <ul className="task-list">
@@ -551,7 +592,9 @@ function App() {
                     validDrop.current = true
                   }}
                   onDragEnd={() => {
+                    const droppedOnTask = Boolean(validDrop.current && dragStartOrder.current)
                     if (!validDrop.current && dragStartOrder.current) setTasks(dragStartOrder.current)
+                    if (droppedOnTask) refreshSchedule()
                     dragStartOrder.current = null
                     validDrop.current = false
                     setDraggedTaskId(null)
@@ -602,7 +645,9 @@ function App() {
                       }}
                       onDrop={(event: DragEvent<HTMLElement>) => { event.preventDefault(); validDrop.current = true }}
                       onDragEnd={() => {
+                        const droppedOnTask = Boolean(validDrop.current && dragStartOrder.current)
                         if (!validDrop.current && dragStartOrder.current) setTasks(dragStartOrder.current)
+                        if (droppedOnTask) refreshSchedule()
                         dragStartOrder.current = null
                         validDrop.current = false
                         setDraggedTaskId(null)
@@ -642,7 +687,15 @@ function App() {
             <label htmlFor="edit-task-title">Name</label>
             <input id="edit-task-title" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required autoFocus />
             <label htmlFor="edit-task-planned-time">Planned time (minutes)</label>
-            <input id="edit-task-planned-time" type="number" min="1" max="1440" value={editPlannedTime} onChange={(event) => setEditPlannedTime(event.target.value)} required />
+            <input id="edit-task-planned-time" type="number" min="1" max="1440" value={editPlannedTime} onChange={(event) => {
+              setEditPlannedTime(event.target.value)
+            }} onBlur={() => {
+              const plannedTime = Number(editPlannedTime)
+              const remainingTime = Number(editRemainingTime)
+              if (Number.isFinite(plannedTime) && Number.isFinite(remainingTime) && remainingTime > plannedTime) {
+                setEditRemainingTime(String(plannedTime))
+              }
+            }} required />
             {!editingTaskIsTemplate && <><label htmlFor="edit-task-remaining-time">Remaining time (minutes)</label>
             <input id="edit-task-remaining-time" type="number" min="0" max="1440" value={editRemainingTime} onChange={(event) => setEditRemainingTime(event.target.value)} required /></>}
             <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setEditingTaskId(null)}>Cancel</button><button type="submit" className="add-button">Save changes</button></div>

@@ -53,7 +53,7 @@ public class TemplateController {
         if (templates.stream().anyMatch(existing -> sameName(existing.name(), name))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A template with this name already exists");
         }
-        templates.add(new TemplateRequest(name, template.tasks()));
+        templates.add(new TemplateRequest(name, template.tasks(), template.startTime()));
         writeTemplates(templates);
         return ResponseEntity.status(HttpStatus.CREATED).build();
     }
@@ -67,7 +67,7 @@ public class TemplateController {
         }
         List<TemplateRequest> templates = readTemplates();
         int index = findIndex(templates, cleanPathName);
-        templates.set(index, new TemplateRequest(cleanPathName, template.tasks()));
+        templates.set(index, new TemplateRequest(cleanPathName, template.tasks(), template.startTime()));
         writeTemplates(templates);
     }
 

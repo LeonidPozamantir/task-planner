@@ -37,6 +37,11 @@ button { cursor: pointer; }
 .view-switch { display: flex; align-self: center; gap: 4px; width: min(83.333%, 1125px); }
 .view-switch button { min-width: 82px; border: 1px solid #e2e9e0; border-radius: 7px; padding: 8px 14px; background: #fff; color: #718076; font-size: 10px; font-weight: 600; }
 .view-switch button.selected { border-color: #d6e3d5; background: #eaf0e8; color: #355640; }
+.start-time-control { display: flex; align-items: center; justify-content: flex-end; gap: 16px; width: 100%; min-height: 30px; margin: 7px 0; color: #718076; font-size: 10px; }
+.start-time-toggle, .start-time-value { display: flex; align-items: center; gap: 7px; }
+.start-time-toggle { cursor: pointer; }
+.start-time-toggle input { width: 14px; height: 14px; margin: 0; accent-color: #66836c; }
+.start-time-value input { height: 30px; width: 96px; border: 1px solid #dfe5dd; border-radius: 6px; outline-color: #85a88b; padding: 0 7px; background: #fff; color: #536157; font-size: 10px; }
 .about-panel { min-height: 220px; padding: 20px 18px; }
 .about-panel h2 { margin: 0 0 12px; color: #2d4035; font-size: 15px; }
 .about-panel p { margin: 0; color: #718076; font-size: 12px; }
@@ -115,7 +120,7 @@ h1 em { color: #77917a; }
 .duration-menu button { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; color: #536157; text-align: left; font-size: 10px; }
 .duration-menu button:hover, .duration-menu button[aria-selected="true"] { background: #f1f5ef; color: #355640; }
 .duration-unit { margin-left: -8px; color: #9aa39b; font-size: 9px; }
-.toolbar-actions { display: flex; align-items: center; gap: 12px; padding-bottom: 9px; }
+.toolbar-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; padding-bottom: 9px; }
 .toolbar-actions.schedule-toolbar-actions { margin-left: auto; }
 .task-count { padding-bottom: 0; }
 .refresh-button { border: 0; background: transparent; color: #66836c; font-size: 10px; font-weight: 600; padding: 3px 0; }
